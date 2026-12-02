@@ -48,6 +48,7 @@ public final class LiveSplitPreviewView: NSView {
     }
 
     private var isDraggingDivider = false
+    private var languageObserver: NSObjectProtocol?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -57,6 +58,21 @@ public final class LiveSplitPreviewView: NSView {
         layer?.backgroundColor = NSColor(srgbRed: 0.04, green: 0.05, blue: 0.08, alpha: 1.0).cgColor
         layer?.borderWidth = 1.0
         layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .appLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.needsDisplay = true
+            }
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
     }
 
     public required init?(coder: NSCoder) {
@@ -102,11 +118,11 @@ public final class LiveSplitPreviewView: NSView {
         switch viewMode {
         case .aiOnly:
             targetImg.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-            drawCornerTag(afterImage != nil ? "CANLI AI" : "KAMERA", at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
+            drawCornerTag(afterImage != nil ? L("live.preview.tag.live_ai") : L("live.preview.tag.camera"), at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
 
         case .rawOnly:
             (beforeImage ?? targetImg).draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-            drawCornerTag("HAM KAMERA", at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
+            drawCornerTag(L("live.preview.tag.raw_camera"), at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
 
         case .split:
             if let before = beforeImage, let after = afterImage {
@@ -137,11 +153,11 @@ public final class LiveSplitPreviewView: NSView {
                 ring.lineWidth = 2.0
                 ring.stroke()
 
-                drawCornerTag("ÖNCE", at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
-                drawCornerTag("SONRA (AI)", at: CGPoint(x: drawRect.maxX - 96, y: drawRect.minY + 12))
+                drawCornerTag(L("live.preview.tag.before"), at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
+                drawCornerTag(L("live.preview.tag.after_ai"), at: CGPoint(x: drawRect.maxX - 96, y: drawRect.minY + 12))
             } else {
                 targetImg.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
-                drawCornerTag("CANLI KAMERA", at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
+                drawCornerTag(L("live.preview.tag.live_camera"), at: CGPoint(x: drawRect.minX + 12, y: drawRect.minY + 12))
             }
         }
 
@@ -149,7 +165,7 @@ public final class LiveSplitPreviewView: NSView {
     }
 
     private func drawEmptyPlaceholder() {
-        let msg = "Sol panelden bir referans yüz seçip\n'Kamerayı Başlat' düğmesine basın" as NSString
+        let msg = L("live.preview.empty") as NSString
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         let attrs: [NSAttributedString.Key: Any] = [
@@ -167,13 +183,14 @@ public final class LiveSplitPreviewView: NSView {
     private func drawTopHUD(in drawRect: CGRect) {
         let latencyText = hudLatencyMs > 0 ? String(format: "%.0f ms", hudLatencyMs) : "—"
         let fpsText = hudFPS > 0 ? String(format: "%.1f FPS", hudFPS) : "— FPS"
-        let status = "\(fpsText) • \(latencyText) • Yüz: \(hudSwappedFaces) • \(hudResolutionText)"
+        let facesText = Lf("live.preview.hud.faces", hudSwappedFaces)
+        let status = "\(fpsText) • \(latencyText) • \(facesText) • \(hudResolutionText)"
         let y = max(12, drawRect.maxY - 34)
         drawCornerTag(status, at: CGPoint(x: max(12, drawRect.minX + 12), y: y))
 
         if isRecordingHUD {
             drawCornerTag(
-                "● KAYITTA",
+                L("live.preview.tag.recording"),
                 at: CGPoint(x: max(12, drawRect.maxX - 104), y: y),
                 fill: NSColor.systemRed.withAlphaComponent(0.86)
             )

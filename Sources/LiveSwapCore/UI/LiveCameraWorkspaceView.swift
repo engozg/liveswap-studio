@@ -30,6 +30,21 @@ public final class LiveCameraWorkspaceView: NSView {
     private var isCameraRunning = false
     private var isRecording = false
     private var configSyncTask: Task<Void, Never>?
+    private var showLanguagePicker: Bool
+    private let languageController = CompactLanguagePopupController()
+    private var localizationUpdaters: [@MainActor () -> Void] = []
+    private var languageObserver: NSObjectProtocol?
+    private var lastDynamicStatusKind: LiveStatusKind = .ready
+
+    private enum LiveStatusKind {
+        case ready
+        case connecting
+        case readyActive(String)
+        case readyPort(Int)
+        case cameraStopped
+        case cameraDenied
+        case noRefWarning
+    }
 
     // Test doğrulama erişimcileri
     private var leftPaneView = NSView()
@@ -41,34 +56,36 @@ public final class LiveCameraWorkspaceView: NSView {
     public var virtualOutputWindowForTesting: VirtualCameraOutputWindow? { virtualOutputWindow }
     public var isFaceSwapEnabledForTesting: Bool { config.face_swap_enabled }
     public var isCameraRunningForTesting: Bool { isCameraRunning }
+    public var cameraButtonTitleForTesting: String { cameraBtn.title }
+    public var swapButtonTitleForTesting: String { swapToggleBtn.title }
 
     public func openVirtualOutputWindowForTesting() {
         openCleanOutputWindowClicked()
     }
 
     // MARK: - Üst ve Orta Kontroller
-    private let cameraBtn = NSButton(title: "Kamerayı Başlat", target: nil, action: nil)
-    private let swapToggleBtn = NSButton(title: "Face-Swap: Açık", target: nil, action: nil)
+    private let cameraBtn = NSButton(title: L("live.btn.start_camera"), target: nil, action: nil)
+    private let swapToggleBtn = NSButton(title: L("live.btn.swap_on"), target: nil, action: nil)
     private lazy var viewModeSegment = NSSegmentedControl(
-        labels: ["AI Çıkış", "Bölünmüş", "Ham"],
+        labels: [L("live.seg.ai"), L("live.seg.split"), L("live.seg.raw")],
         trackingMode: .selectOne,
         target: self,
         action: #selector(viewModeSegmentChanged)
     )
-    private let mirrorBtn = NSButton(title: "Aynala", target: nil, action: nil)
-    private let recordBtn = NSButton(title: "Kayıt Başlat", target: nil, action: nil)
-    private let snapshotBtn = NSButton(title: "Anlık Fotoğraf", target: nil, action: nil)
-    private let cleanWindowBtn = NSButton(title: "Temiz Çıkış Penceresi", target: nil, action: nil)
-    private let obsGuideBtn = NSButton(title: "OBS Sanal Kamera", target: nil, action: nil)
+    private let mirrorBtn = NSButton(title: L("live.btn.mirror_off"), target: nil, action: nil)
+    private let recordBtn = NSButton(title: L("live.btn.record_start"), target: nil, action: nil)
+    private let snapshotBtn = NSButton(title: L("live.btn.snapshot"), target: nil, action: nil)
+    private let cleanWindowBtn = NSButton(title: L("live.btn.clean_window"), target: nil, action: nil)
+    private let obsGuideBtn = NSButton(title: L("live.btn.obs_cam"), target: nil, action: nil)
 
     private let previewView = LiveSplitPreviewView(frame: .zero)
-    private let liveStatusLabel = NSTextField(labelWithString: "Hazır — Apple Silicon CoreML + Yerel Restyle + VideoToolbox")
+    private let liveStatusLabel = NSTextField(labelWithString: L("live.status.ready"))
 
     // MARK: - Sol Sütun Kontrolleri
     private let cameraPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let micPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let resolutionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let refCountLabel = NSTextField(labelWithString: "0 kayıtlı referans yüz")
+    private let refCountLabel = NSTextField(labelWithString: Lf("live.lbl.ref_count", 0))
     private let refsStack = NSStackView()
     private let recordingsStack = NSStackView()
 
@@ -100,58 +117,73 @@ public final class LiveCameraWorkspaceView: NSView {
     private let trackModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let codecPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let recordAudioSwitch = NSSwitch()
-    private let obsStatusLabel = NSTextField(labelWithString: "OBS durumu denetleniyor...")
+    private let obsStatusLabel = NSTextField(labelWithString: L("live.status.checking_obs"))
 
-    private let swapperItems: [(String, String)] = [
-        ("simswap_512", "SimSwap 512 (Dengeli Net)"),
-        ("inswapper_128", "InSwapper 128 (En Hızlı)"),
-        ("ghost_1_256", "Ghost 1 (Doğal Işık)"),
-        ("hyperswap_1a_256", "HyperSwap 1A (Doğal)"),
-        ("hyperswap_1b_256", "HyperSwap 1B (Kimlik)"),
-        ("hyperswap_1c_256", "HyperSwap 1C (Dengeli)"),
-        ("alphaface_256", "AlphaFace 256 (Zor Açı)"),
-        ("uniface_256", "UniFace 256 (FFHQ)")
-    ]
+    private var swapperItems: [(String, String)] {
+        [
+            ("simswap_512", L("live.opt.swapper.simswap_512")),
+            ("inswapper_128", L("live.opt.swapper.inswapper_128")),
+            ("ghost_1_256", L("live.opt.swapper.ghost_1_256")),
+            ("hyperswap_1a_256", L("live.opt.swapper.hyperswap_1a_256")),
+            ("hyperswap_1b_256", L("live.opt.swapper.hyperswap_1b_256")),
+            ("hyperswap_1c_256", L("live.opt.swapper.hyperswap_1c_256")),
+            ("alphaface_256", L("live.opt.swapper.alphaface_256")),
+            ("uniface_256", L("live.opt.swapper.uniface_256"))
+        ]
+    }
 
-    private let detectorItems: [(String, String)] = [
-        ("yunet", "YuNet (Canlı Hızlı)"),
-        ("buffalo_l", "Buffalo-L / SCRFD (En Doğru)")
-    ]
+    private var detectorItems: [(String, String)] {
+        [
+            ("yunet", L("live.opt.detector.yunet")),
+            ("buffalo_l", L("live.opt.detector.buffalo_l"))
+        ]
+    }
 
-    private let pixelBoostItems: [(String, String)] = [
-        ("1x", "1× Model Boyutu (Canlı Önerilen)"),
-        ("512x512", "512×512 (Pixel Boost)")
-    ]
+    private var pixelBoostItems: [(String, String)] {
+        [
+            ("1x", L("live.opt.boost.1x")),
+            ("512x512", L("live.opt.boost.512x512"))
+        ]
+    }
 
-    private let bisenetItems: [(String, String)] = [
-        ("bisenet_18", "BiSeNet-18 (Hızlı)"),
-        ("bisenet_34", "BiSeNet-34 (Hassas)")
-    ]
+    private var bisenetItems: [(String, String)] {
+        [
+            ("bisenet_18", L("live.opt.bisenet.18")),
+            ("bisenet_34", L("live.opt.bisenet.34"))
+        ]
+    }
 
-    private let xsegItems: [(String, String)] = [
-        ("none", "Kapalı (Hız Modu)"),
-        ("xseg_1", "XSeg v1 (El/Saç Oklüzyonu)")
-    ]
+    private var xsegItems: [(String, String)] {
+        [
+            ("none", L("live.opt.xseg.none")),
+            ("xseg_1", L("live.opt.xseg.1"))
+        ]
+    }
 
-    private let restorerItems: [(String, String)] = [
-        ("none", "Kapalı (Önerilen Canlı)"),
-        ("gfpgan_1.4", "GFPGAN v1.4 (CoreML Hızlı)"),
-        ("gpen_bfr_512", "GPEN-BFR 512 (CoreML)")
-    ]
+    private var restorerItems: [(String, String)] {
+        [
+            ("none", L("live.opt.restorer.none")),
+            ("gfpgan_1.4", L("live.opt.restorer.gfpgan")),
+            ("gpen_bfr_512", L("live.opt.restorer.gpen512"))
+        ]
+    }
 
-    private let defaultRestyleFallback: [(String, String)] = [
-        ("none", "Kapalı (Doğal)"),
-        ("cinematic", "Sinematik • Teal & Orange"),
-        ("anime", "Anime / Çizgi Film"),
-        ("cyberpunk", "Neon Cyberpunk"),
-        ("noir", "Film Noir (Siyah-Beyaz)"),
-        ("oil_paint", "Yağlı Boya"),
-        ("studio_portrait", "Stüdyo Portre"),
-        ("vintage_35mm", "35mm Retro Film"),
-        ("sketch", "Karakalem Eskiz")
-    ]
+    private var defaultRestyleFallback: [(String, String)] {
+        [
+            ("none", L("live.opt.restyle.none")),
+            ("cinematic", L("live.opt.restyle.cinematic")),
+            ("anime", L("live.opt.restyle.anime")),
+            ("cyberpunk", L("live.opt.restyle.cyberpunk")),
+            ("noir", L("live.opt.restyle.noir")),
+            ("oil_paint", L("live.opt.restyle.oil_paint")),
+            ("studio_portrait", L("live.opt.restyle.studio_portrait")),
+            ("vintage_35mm", L("live.opt.restyle.vintage_35mm")),
+            ("sketch", L("live.opt.restyle.sketch"))
+        ]
+    }
 
-    public init(autoBootBackend: Bool = true) {
+    public init(autoBootBackend: Bool = true, showLanguagePicker: Bool = true) {
+        self.showLanguagePicker = showLanguagePicker
         super.init(frame: NSRect(x: 0, y: 0, width: 1240, height: 740))
         wantsLayer = true
         registerForDraggedTypes([.fileURL])
@@ -161,9 +193,26 @@ public final class LiveCameraWorkspaceView: NSView {
         refreshDevices()
         refreshRecordingsList()
         refreshOBSAndCMIOStatus()
+        applyLocalization()
+
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .appLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.applyLocalization()
+            }
+        }
 
         if autoBootBackend {
             bootAndLoadRemoteData()
+        }
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
         }
     }
 
@@ -204,14 +253,14 @@ public final class LiveCameraWorkspaceView: NSView {
         cameraManager.stop()
         client.disconnectStream()
         isCameraRunning = false
-        cameraBtn.title = "Kamerayı Başlat"
+        cameraBtn.title = L("live.btn.start_camera")
         if isRecording {
             Task {
                 _ = await recorder.stopRecording()
                 await MainActor.run {
                     self.isRecording = false
                     self.previewView.isRecordingHUD = false
-                    self.recordBtn.title = "Kayıt Başlat"
+                    self.recordBtn.title = L("live.btn.record_start")
                     self.refreshRecordingsList()
                 }
             }
@@ -258,8 +307,8 @@ public final class LiveCameraWorkspaceView: NSView {
     private func buildLeftColumn() -> NSView {
         let panel = makeGlassPanel()
 
-        let refreshDevBtn = makeActionButton("Cihazları Yenile", symbol: "arrow.clockwise", action: #selector(refreshDevicesClicked))
-        let addRefBtn = makeActionButton("Referans Yüz Ekle (Sürükle / Seç)", symbol: "person.crop.circle.badge.plus", action: #selector(addReferenceClicked))
+        let refreshDevBtn = makeActionButtonKey("live.btn.refresh_devices", symbol: "arrow.clockwise", action: #selector(refreshDevicesClicked))
+        let addRefBtn = makeActionButtonKey("live.btn.add_ref", symbol: "person.crop.circle.badge.plus", action: #selector(addReferenceClicked))
 
         refCountLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
         refCountLabel.textColor = .controlAccentColor
@@ -269,7 +318,7 @@ public final class LiveCameraWorkspaceView: NSView {
         refsStack.spacing = 6
 
         let refScroll = makeScrollContainer(stack: refsStack)
-        setRefsPlaceholder("Henüz kayıtlı yüz yok. Bir yüz fotoğrafı sürükleyip bırakın veya yukarıdan ekleyin.")
+        setRefsPlaceholder(L("live.lbl.ref_empty"))
 
         recordingsStack.orientation = .vertical
         recordingsStack.alignment = .width
@@ -277,13 +326,13 @@ public final class LiveCameraWorkspaceView: NSView {
         let recScroll = makeScrollContainer(stack: recordingsStack)
 
         let topStack = NSStackView(views: [
-            makeSectionHeader("1. Kamera ve Ses", symbol: "video.fill"),
-            labeledRow("Kamera", cameraPopup),
-            labeledRow("Mikrofon", micPopup),
-            labeledRow("Çözünürlük", resolutionPopup),
+            makeSectionHeaderKey("live.sec.camera_audio", symbol: "video.fill"),
+            labeledRowKey("live.lbl.camera", cameraPopup),
+            labeledRowKey("live.lbl.microphone", micPopup),
+            labeledRowKey("live.lbl.resolution", resolutionPopup),
             refreshDevBtn,
             makeSeparator(),
-            makeSectionHeader("2. Referans Yüz Kütüphanesi", symbol: "person.2.crop.square.stack"),
+            makeSectionHeaderKey("live.sec.ref_library", symbol: "person.2.crop.square.stack"),
             addRefBtn,
             refCountLabel,
         ])
@@ -292,7 +341,7 @@ public final class LiveCameraWorkspaceView: NSView {
         topStack.spacing = 7
         topStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let recHeader = makeSectionHeader("Son Canlı Kayıtlar", symbol: "folder.fill")
+        let recHeader = makeSectionHeaderKey("live.sec.recordings", symbol: "folder.fill")
         recHeader.translatesAutoresizingMaskIntoConstraints = false
 
         panel.addSubview(topStack)
@@ -360,7 +409,15 @@ public final class LiveCameraWorkspaceView: NSView {
         obsGuideBtn.target = self
         obsGuideBtn.action = #selector(openOBSGuideClicked)
 
-        let row1 = NSStackView(views: [cameraBtn, swapToggleBtn, viewModeSegment, mirrorBtn, NSView()])
+        var row1Views: [NSView] = [cameraBtn, swapToggleBtn, viewModeSegment, mirrorBtn]
+        let row1Spacer = NSView()
+        row1Spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        row1Spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        row1Views.append(row1Spacer)
+        if showLanguagePicker {
+            row1Views.append(languageController.popup)
+        }
+        let row1 = NSStackView(views: row1Views)
         row1.orientation = .horizontal
         row1.alignment = .centerY
         row1.spacing = 8
@@ -449,39 +506,39 @@ public final class LiveCameraWorkspaceView: NSView {
         doc.translatesAutoresizingMaskIntoConstraints = false
 
         let form = NSStackView(views: [
-            makeSectionHeader("1. Hız / Kalite Profili", symbol: "gauge.with.dots.needle.67percent"),
-            labeledRow("Profil", perfPresetPopup),
+            makeSectionHeaderKey("live.sec.preset", symbol: "gauge.with.dots.needle.67percent"),
+            labeledRowKey("live.lbl.preset", perfPresetPopup),
             makeSeparator(),
-            makeSectionHeader("2. Canlı Face-Swap Motoru", symbol: "wand.and.stars"),
-            labeledRow("Swap Motoru", swapperPopup),
-            labeledRow("Dedektör", detectorPopup),
-            labeledRow("Pixel Boost", pixelBoostPopup),
-            labeledRow("Kimlik Gücü", identitySlider),
-            switchRow("68→5 Hassas Landmark", landmarker68Switch),
-            switchRow("Tüm Yüzleri Değiştir", swapAllFacesSwitch),
+            makeSectionHeaderKey("live.sec.engine", symbol: "wand.and.stars"),
+            labeledRowKey("live.lbl.swapper", swapperPopup),
+            labeledRowKey("live.lbl.detector", detectorPopup),
+            labeledRowKey("live.lbl.pixel_boost", pixelBoostPopup),
+            labeledRowKey("live.lbl.identity", identitySlider),
+            switchRowKey("live.sw.landmarker68", landmarker68Switch),
+            switchRowKey("live.sw.swap_all", swapAllFacesSwitch),
             makeSeparator(),
-            makeSectionHeader("3. Maske, Oklüzyon & Renk", symbol: "face.dashed"),
-            switchRow("BiSeNet Yüz Maskesi", bisenetSwitch),
-            labeledRow("BiSeNet Modeli", bisenetPopup),
-            labeledRow("Oklüzyon (XSeg)", xsegPopup),
-            switchRow("Gözlüğü Koru", glassesSwitch),
-            switchRow("Gözleri Koru", eyesSwitch),
-            switchRow("Ağzı Koru", mouthSwitch),
-            switchRow("Cilt LAB Renk Uyumu", labSwitch),
-            labeledRow("Renk Uyumu Gücü", labStrengthSlider),
-            switchRow("Poisson Harmanlama (Doğal Işık)", poissonBlendSwitch),
-            labeledRow("Keskinleştirme", sharpenSlider),
-            switchRow("One-Euro Stabilizasyon", temporalSwitch),
-            labeledRow("Hızlı Restorasyon", restorerPopup),
+            makeSectionHeaderKey("live.sec.mask_color", symbol: "face.dashed"),
+            switchRowKey("live.sw.bisenet", bisenetSwitch),
+            labeledRowKey("live.lbl.bisenet_model", bisenetPopup),
+            labeledRowKey("live.lbl.xseg", xsegPopup),
+            switchRowKey("live.sw.glasses", glassesSwitch),
+            switchRowKey("live.sw.eyes", eyesSwitch),
+            switchRowKey("live.sw.mouth", mouthSwitch),
+            switchRowKey("live.sw.lab", labSwitch),
+            labeledRowKey("live.lbl.lab_strength", labStrengthSlider),
+            switchRowKey("live.sw.poisson", poissonBlendSwitch),
+            labeledRowKey("live.lbl.sharpen", sharpenSlider),
+            switchRowKey("live.sw.temporal", temporalSwitch),
+            labeledRowKey("live.lbl.restorer", restorerPopup),
             makeSeparator(),
-            makeSectionHeader("4. Yerel Stil Transferi (Restyle)", symbol: "paintpalette.fill"),
-            labeledRow("Canlı Stil", restylePopup),
-            labeledRow("Stil Yoğunluğu", restyleIntensitySlider),
+            makeSectionHeaderKey("live.sec.restyle", symbol: "paintpalette.fill"),
+            labeledRowKey("live.lbl.restyle", restylePopup),
+            labeledRowKey("live.lbl.restyle_intensity", restyleIntensitySlider),
             makeSeparator(),
-            makeSectionHeader("5. Sanal Kamera & Kayıt", symbol: "record.circle"),
-            labeledRow("Kayıt Kanalı", trackModePopup),
-            labeledRow("Video Kodlayıcı", codecPopup),
-            switchRow("Mikrofon Sesi Kaydet", recordAudioSwitch),
+            makeSectionHeaderKey("live.sec.vcam_record", symbol: "record.circle"),
+            labeledRowKey("live.lbl.track_mode", trackModePopup),
+            labeledRowKey("live.lbl.codec", codecPopup),
+            switchRowKey("live.sw.record_audio", recordAudioSwitch),
             obsStatusLabel,
         ])
         form.orientation = .vertical
@@ -561,16 +618,17 @@ public final class LiveCameraWorkspaceView: NSView {
                 self.previewView.updateImages(rawCG: nil, aiCG: aiCG)
                 self.virtualOutputWindow?.updateFrame(aiCG)
                 if self.config.face_swap_enabled {
-                    let activeName = self.references.first(where: { $0.id == self.selectedReferenceID })?.name ?? "Seçilmedi"
+                    let activeName = self.references.first(where: { $0.id == self.selectedReferenceID })?.name ?? L("common.unselected")
                     if self.activeSourcePaths.isEmpty {
-                        self.liveStatusLabel.stringValue = "Uyarı: Referans yüz seçilmediği için ham kamera gösteriliyor."
+                        self.lastDynamicStatusKind = .noRefWarning
+                        self.liveStatusLabel.stringValue = L("live.status.no_ref_warning")
                     } else {
-                        self.liveStatusLabel.stringValue = String(
-                            format: "Aktif Yüz: %@ • Değiştirilen Yüz: %u • %.1f FPS (%.0f ms)",
+                        self.liveStatusLabel.stringValue = Lf(
+                            "live.status.streaming_metrics",
                             activeName,
-                            decoded.swappedFaces,
-                            decoded.fps,
-                            decoded.elapsedMs
+                            Int(decoded.swappedFaces),
+                            Double(decoded.fps),
+                            Double(decoded.elapsedMs)
                         )
                     }
                 }
@@ -612,7 +670,8 @@ public final class LiveCameraWorkspaceView: NSView {
     }
 
     private func bootAndLoadRemoteData() {
-        liveStatusLabel.stringValue = "Canlı AI motoru bağlanıyor..."
+        lastDynamicStatusKind = .connecting
+        liveStatusLabel.stringValue = L("live.status.connecting")
         Task {
             do {
                 try await client.ensureBackendRunning()
@@ -622,7 +681,7 @@ public final class LiveCameraWorkspaceView: NSView {
                 await MainActor.run {
                     if let presets, !presets.isEmpty {
                         self.restylePresets = presets
-                        self.populatePopup(self.restylePopup, items: presets.map { ($0.id, $0.name) })
+                        self.repopulateKeepingSelection(self.restylePopup, items: self.localizedRestyleItems())
                     }
                     self.references = items
                     if let first = items.first, self.selectedReferenceID == nil {
@@ -638,14 +697,16 @@ public final class LiveCameraWorkspaceView: NSView {
                 await MainActor.run {
                     self.config = applied
                     if let activeName = self.references.first(where: { $0.id == self.selectedReferenceID })?.name {
-                        self.liveStatusLabel.stringValue = "Canlı AI Motoru Hazır • Aktif Yüz: \(activeName)"
+                        self.lastDynamicStatusKind = .readyActive(activeName)
+                        self.liveStatusLabel.stringValue = Lf("live.status.ready_active", activeName)
                     } else {
-                        self.liveStatusLabel.stringValue = "Canlı AI Motoru Hazır (Port \(self.client.port)) • Referans yüz seçin"
+                        self.lastDynamicStatusKind = .readyPort(self.client.port)
+                        self.liveStatusLabel.stringValue = Lf("live.status.ready_port", self.client.port)
                     }
                 }
             } catch {
                 await MainActor.run {
-                    self.liveStatusLabel.stringValue = "Motor / Kimlik Hatası: \(error.localizedDescription)"
+                    self.liveStatusLabel.stringValue = Lf("live.status.engine_error", error.localizedDescription)
                 }
             }
         }
@@ -655,34 +716,46 @@ public final class LiveCameraWorkspaceView: NSView {
         cameras = CameraCaptureManager.availableCameras()
         microphones = CameraCaptureManager.availableMicrophones()
 
+        let camIdx = max(0, cameraPopup.indexOfSelectedItem)
         cameraPopup.removeAllItems()
         if cameras.isEmpty {
-            cameraPopup.addItem(withTitle: "Kamera bulunamadı")
+            cameraPopup.addItem(withTitle: L("live.status.no_camera"))
         } else {
             for cam in cameras {
                 cameraPopup.addItem(withTitle: cam.name)
             }
+            if camIdx < cameraPopup.numberOfItems {
+                cameraPopup.selectItem(at: camIdx)
+            }
         }
 
+        let micIdx = max(0, micPopup.indexOfSelectedItem)
         micPopup.removeAllItems()
         if microphones.isEmpty {
-            micPopup.addItem(withTitle: "Mikrofon bulunamadı")
+            micPopup.addItem(withTitle: L("live.status.no_mic"))
         } else {
             for mic in microphones {
                 micPopup.addItem(withTitle: mic.name)
             }
+            if micIdx < micPopup.numberOfItems {
+                micPopup.selectItem(at: micIdx)
+            }
         }
 
+        let resIdx = max(0, resolutionPopup.indexOfSelectedItem)
         resolutionPopup.removeAllItems()
         for res in LiveResolutionOption.presets {
             resolutionPopup.addItem(withTitle: res.title)
+        }
+        if resIdx < resolutionPopup.numberOfItems {
+            resolutionPopup.selectItem(at: resIdx)
         }
     }
 
     private func refreshOBSAndCMIOStatus() {
         let obs = OBSVirtualCameraBridge.detectStatus(streamURL: client.virtualCameraStreamURL())
         let cmio = CMIOVirtualCameraBridge.inspectStatus()
-        obsStatusLabel.stringValue = "\(obs.summaryText)\n\(cmio.hasDeveloperTeamID ? "CMIO: İmzalı" : "Sanal Kamera: OBS MJPEG/Pencere Köprüsü")"
+        obsStatusLabel.stringValue = "\(obs.summaryText)\n\(cmio.hasDeveloperTeamID ? L("vcam.cmio.signed") : L("vcam.cmio.obs_bridge"))"
     }
 
     // MARK: - Kullanıcı Eylemleri
@@ -693,7 +766,7 @@ public final class LiveCameraWorkspaceView: NSView {
 
     @objc private func addReferenceClicked() {
         let panel = NSOpenPanel()
-        panel.title = "Referans Yüz Fotoğrafları Seç (Çoklu Açı Desteklenir)"
+        panel.title = L("live.panel.add_ref_title")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
@@ -705,18 +778,18 @@ public final class LiveCameraWorkspaceView: NSView {
 
     private func addReferenceFiles(_ urls: [URL]) async {
         let paths = urls.map(\.path)
-        let defaultName = urls.first?.deletingPathExtension().lastPathComponent ?? "Yeni Kimlik"
+        let defaultName = urls.first?.deletingPathExtension().lastPathComponent ?? L("live.lbl.new_identity")
         do {
             try await client.ensureBackendRunning()
             let added = try await client.addReference(name: defaultName, imagePaths: paths)
             await MainActor.run {
                 self.references.insert(added, at: 0)
                 self.selectReference(added)
-                self.liveStatusLabel.stringValue = "Referans eklendi: \(added.name)"
+                self.liveStatusLabel.stringValue = Lf("live.status.ref_added", added.name)
             }
         } catch {
             await MainActor.run {
-                self.liveStatusLabel.stringValue = "Referans eklenemedi: \(error.localizedDescription)"
+                self.liveStatusLabel.stringValue = Lf("live.status.ref_add_error", error.localizedDescription)
             }
         }
     }
@@ -734,8 +807,9 @@ public final class LiveCameraWorkspaceView: NSView {
             cameraManager.stop()
             client.disconnectStream()
             isCameraRunning = false
-            cameraBtn.title = "Kamerayı Başlat"
-            liveStatusLabel.stringValue = "Kamera akışı durduruldu."
+            cameraBtn.title = L("live.btn.start_camera")
+            lastDynamicStatusKind = .cameraStopped
+            liveStatusLabel.stringValue = L("live.status.camera_stopped")
             return
         }
 
@@ -743,7 +817,8 @@ public final class LiveCameraWorkspaceView: NSView {
             let camGranted = await CameraCaptureManager.requestCameraPermission()
             guard camGranted else {
                 await MainActor.run {
-                    self.liveStatusLabel.stringValue = "Kamera izni reddedildi — Sistem Ayarları -> Gizlilik -> Kamera'dan izin verin."
+                    self.lastDynamicStatusKind = .cameraDenied
+                    self.liveStatusLabel.stringValue = L("live.status.camera_denied")
                     CameraCaptureManager.openCameraPrivacySettings()
                 }
                 return
@@ -772,13 +847,13 @@ public final class LiveCameraWorkspaceView: NSView {
                 )
                 await MainActor.run {
                     self.isCameraRunning = true
-                    self.cameraBtn.title = "Kamerayı Durdur"
+                    self.cameraBtn.title = L("live.btn.stop_camera")
                     self.previewView.hudResolutionText = "\(res.width)×\(res.height)"
-                    self.liveStatusLabel.stringValue = "Canlı akış aktif (\(res.width)×\(res.height) • \(self.config.swapper_model))."
+                    self.liveStatusLabel.stringValue = Lf("live.status.camera_active", Int(res.width), Int(res.height), self.config.swapper_model)
                 }
             } catch {
                 await MainActor.run {
-                    self.liveStatusLabel.stringValue = "Kamera başlatılamadı: \(error.localizedDescription)"
+                    self.liveStatusLabel.stringValue = Lf("live.status.camera_start_error", error.localizedDescription)
                 }
             }
         }
@@ -786,7 +861,7 @@ public final class LiveCameraWorkspaceView: NSView {
 
     @objc private func toggleFaceSwapClicked() {
         config.face_swap_enabled.toggle()
-        swapToggleBtn.title = config.face_swap_enabled ? "Face-Swap: Açık" : "Face-Swap: Kapalı"
+        swapToggleBtn.title = config.face_swap_enabled ? L("live.btn.swap_on") : L("live.btn.swap_off")
         scheduleConfigSync()
     }
 
@@ -800,7 +875,7 @@ public final class LiveCameraWorkspaceView: NSView {
 
     @objc private func toggleMirrorClicked() {
         config.mirror_output.toggle()
-        mirrorBtn.title = config.mirror_output ? "Ayna: Açık" : "Aynala"
+        mirrorBtn.title = config.mirror_output ? L("live.btn.mirror_on") : L("live.btn.mirror_off")
         scheduleConfigSync()
     }
 
@@ -811,10 +886,10 @@ public final class LiveCameraWorkspaceView: NSView {
                 await MainActor.run {
                     self.isRecording = false
                     self.previewView.isRecordingHUD = false
-                    self.recordBtn.title = "Kayıt Başlat"
+                    self.recordBtn.title = L("live.btn.record_start")
                     self.refreshRecordingsList()
                     if let entry {
-                        self.liveStatusLabel.stringValue = String(format: "Kayıt tamamlandı (%.1f sn): %@", entry.durationSec, URL(fileURLWithPath: entry.primaryFilePath).lastPathComponent)
+                        self.liveStatusLabel.stringValue = Lf("live.status.recording_done", entry.durationSec, URL(fileURLWithPath: entry.primaryFilePath).lastPathComponent)
                     }
                 }
             }
@@ -836,24 +911,24 @@ public final class LiveCameraWorkspaceView: NSView {
             )
             isRecording = true
             previewView.isRecordingHUD = true
-            recordBtn.title = "Kaydı Durdur"
-            liveStatusLabel.stringValue = "VideoToolbox kaydı başladı: \(dir.lastPathComponent)"
+            recordBtn.title = L("live.btn.record_stop")
+            liveStatusLabel.stringValue = Lf("live.status.recording_started", dir.lastPathComponent)
         } catch {
-            liveStatusLabel.stringValue = "Kayıt başlatılamadı: \(error.localizedDescription)"
+            liveStatusLabel.stringValue = Lf("live.status.recording_error", error.localizedDescription)
         }
     }
 
     @objc private func captureSnapshotClicked() {
         guard let img = latestAICGImage ?? latestRawCGImage else {
-            liveStatusLabel.stringValue = "Anlık fotoğraf için önce kamerayı başlatın."
+            liveStatusLabel.stringValue = L("live.status.snapshot_need_camera")
             return
         }
         do {
             let url = try recorder.captureSnapshot(image: img)
-            liveStatusLabel.stringValue = "Anlık fotoğraf kaydedildi: \(url.lastPathComponent)"
+            liveStatusLabel.stringValue = Lf("live.status.snapshot_saved", url.lastPathComponent)
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } catch {
-            liveStatusLabel.stringValue = "Fotoğraf kaydedilemedi: \(error.localizedDescription)"
+            liveStatusLabel.stringValue = Lf("live.status.snapshot_error", error.localizedDescription)
         }
     }
 
@@ -937,12 +1012,12 @@ public final class LiveCameraWorkspaceView: NSView {
                 await MainActor.run {
                     self.config = applied
                     if !self.isCameraRunning, let refName {
-                        self.liveStatusLabel.stringValue = "Ayar güncellendi • Aktif Yüz: \(refName) (\(applied.swapper_model))"
+                        self.liveStatusLabel.stringValue = Lf("live.status.config_updated", refName, applied.swapper_model)
                     }
                 }
             } catch {
                 await MainActor.run {
-                    self.liveStatusLabel.stringValue = "Ayar/Yüz yükleme hatası: \(error.localizedDescription)"
+                    self.liveStatusLabel.stringValue = Lf("live.status.config_error", error.localizedDescription)
                 }
             }
         }
@@ -954,9 +1029,9 @@ public final class LiveCameraWorkspaceView: NSView {
             refsStack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        refCountLabel.stringValue = "\(references.count) kayıtlı referans yüz"
+        refCountLabel.stringValue = Lf("live.lbl.ref_count", references.count)
         if references.isEmpty {
-            setRefsPlaceholder("Henüz kayıtlı yüz yok. Bir yüz fotoğrafı sürükleyip bırakın veya yukarıdan ekleyin.")
+            setRefsPlaceholder(L("live.lbl.ref_empty"))
             return
         }
 
@@ -988,7 +1063,10 @@ public final class LiveCameraWorkspaceView: NSView {
             title.textColor = .white
             title.lineBreakMode = .byTruncatingTail
 
-            let sub = NSTextField(labelWithString: "\(item.image_paths.count) açı • \(isSelected ? "Aktif Yüz" : "Seçmek için tıkla")")
+            let sub = NSTextField(labelWithString: isSelected
+                ? Lf("live.ref.card_sub_active", item.image_paths.count)
+                : Lf("live.ref.card_sub_click", item.image_paths.count)
+            )
             sub.font = .systemFont(ofSize: 10.5)
             sub.textColor = isSelected ? .controlAccentColor : .secondaryLabelColor
 
@@ -997,12 +1075,12 @@ public final class LiveCameraWorkspaceView: NSView {
             textCol.alignment = .leading
             textCol.spacing = 2
 
-            let useBtn = NSButton(title: isSelected ? "Aktif" : "Seç", target: self, action: #selector(selectRefCardClicked(_:)))
+            let useBtn = NSButton(title: isSelected ? L("live.ref.btn_active") : L("live.ref.btn_select"), target: self, action: #selector(selectRefCardClicked(_:)))
             useBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
             useBtn.bezelStyle = .rounded
             useBtn.controlSize = .small
 
-            let delBtn = NSButton(title: "Sil", target: self, action: #selector(deleteRefCardClicked(_:)))
+            let delBtn = NSButton(title: L("live.ref.btn_delete"), target: self, action: #selector(deleteRefCardClicked(_:)))
             delBtn.identifier = NSUserInterfaceItemIdentifier(item.id)
             delBtn.bezelStyle = .rounded
             delBtn.controlSize = .small
@@ -1029,7 +1107,7 @@ public final class LiveCameraWorkspaceView: NSView {
         guard let id = sender.identifier?.rawValue,
               let item = references.first(where: { $0.id == id }) else { return }
         selectReference(item)
-        liveStatusLabel.stringValue = "Aktif yüz değiştirildi: \(item.name)"
+        liveStatusLabel.stringValue = Lf("live.status.ref_switched", item.name)
     }
 
     @objc private func deleteRefCardClicked(_ sender: NSButton) {
@@ -1056,7 +1134,7 @@ public final class LiveCameraWorkspaceView: NSView {
         }
         let entries = recorder.loadHistory()
         if entries.isEmpty {
-            let lbl = NSTextField(labelWithString: "Henüz kayıt yok (~/Movies/LiveSwapStudio).")
+            let lbl = NSTextField(labelWithString: L("live.lbl.recordings_empty"))
             lbl.font = .systemFont(ofSize: 11)
             lbl.textColor = .tertiaryLabelColor
             recordingsStack.addArrangedSubview(lbl)
@@ -1070,7 +1148,7 @@ public final class LiveCameraWorkspaceView: NSView {
             nameLbl.textColor = .white
             nameLbl.lineBreakMode = .byTruncatingMiddle
 
-            let openBtn = NSButton(title: "Finder", target: self, action: #selector(revealRecordingClicked(_:)))
+            let openBtn = NSButton(title: L("common.finder"), target: self, action: #selector(revealRecordingClicked(_:)))
             openBtn.identifier = NSUserInterfaceItemIdentifier(entry.primaryFilePath)
             openBtn.bezelStyle = .rounded
             openBtn.controlSize = .small
@@ -1168,12 +1246,109 @@ public final class LiveCameraWorkspaceView: NSView {
         return scroll
     }
 
-    private func makeSectionHeader(_ text: String, symbol: String) -> NSView {
+    private func repopulateKeepingSelection(_ popup: NSPopUpButton, items: [(String, String)]) {
+        let selectedObj = popup.selectedItem?.representedObject as? String
+        let savedIdx = max(0, popup.indexOfSelectedItem)
+        populatePopup(popup, items: items)
+        if let selectedObj {
+            selectPopup(popup, id: selectedObj)
+            if (popup.selectedItem?.representedObject as? String) == selectedObj {
+                return
+            }
+        }
+        if savedIdx < popup.numberOfItems {
+            popup.selectItem(at: savedIdx)
+        }
+    }
+
+    private func localizedRestyleItems() -> [(String, String)] {
+        if restylePresets.isEmpty {
+            return defaultRestyleFallback
+        }
+        let lang = LocalizationManager.shared.currentLanguage
+        return restylePresets.map { preset in
+            let key = "live.opt.restyle.\(preset.id)"
+            let localized = LocalizationStrings.tables[lang]?[key] ?? preset.name
+            return (preset.id, localized)
+        }
+    }
+
+    public func applyLocalization() {
+        languageController.syncFromCurrentLanguage()
+
+        for updater in localizationUpdaters {
+            updater()
+        }
+
+        cameraBtn.title = isCameraRunning ? L("live.btn.stop_camera") : L("live.btn.start_camera")
+        swapToggleBtn.title = config.face_swap_enabled ? L("live.btn.swap_on") : L("live.btn.swap_off")
+        viewModeSegment.setLabel(L("live.seg.ai"), forSegment: 0)
+        viewModeSegment.setLabel(L("live.seg.split"), forSegment: 1)
+        viewModeSegment.setLabel(L("live.seg.raw"), forSegment: 2)
+        mirrorBtn.title = config.mirror_output ? L("live.btn.mirror_on") : L("live.btn.mirror_off")
+        recordBtn.title = isRecording ? L("live.btn.record_stop") : L("live.btn.record_start")
+        snapshotBtn.title = L("live.btn.snapshot")
+        cleanWindowBtn.title = L("live.btn.clean_window")
+        obsGuideBtn.title = L("live.btn.obs_cam")
+
+        repopulateKeepingSelection(perfPresetPopup, items: LivePerformancePreset.allCases.map { ($0.rawValue, $0.displayName) })
+        repopulateKeepingSelection(swapperPopup, items: swapperItems)
+        repopulateKeepingSelection(detectorPopup, items: detectorItems)
+        repopulateKeepingSelection(pixelBoostPopup, items: pixelBoostItems)
+        repopulateKeepingSelection(bisenetPopup, items: bisenetItems)
+        repopulateKeepingSelection(xsegPopup, items: xsegItems)
+        repopulateKeepingSelection(restorerPopup, items: restorerItems)
+        repopulateKeepingSelection(restylePopup, items: localizedRestyleItems())
+        repopulateKeepingSelection(trackModePopup, items: RecordingTrackMode.allCases.map { ($0.rawValue, $0.displayName) })
+        repopulateKeepingSelection(codecPopup, items: LiveVideoCodec.allCases.map { ($0.rawValue, $0.displayName) })
+
+        let resIdx = max(0, resolutionPopup.indexOfSelectedItem)
+        resolutionPopup.removeAllItems()
+        for res in LiveResolutionOption.presets {
+            resolutionPopup.addItem(withTitle: res.title)
+        }
+        if resIdx < resolutionPopup.numberOfItems {
+            resolutionPopup.selectItem(at: resIdx)
+        }
+        if cameras.isEmpty {
+            cameraPopup.removeAllItems()
+            cameraPopup.addItem(withTitle: L("live.status.no_camera"))
+        }
+        if microphones.isEmpty {
+            micPopup.removeAllItems()
+            micPopup.addItem(withTitle: L("live.status.no_mic"))
+        }
+
+        rebuildReferencesList()
+        refreshRecordingsList()
+        refreshOBSAndCMIOStatus()
+        previewView.needsDisplay = true
+
+        switch lastDynamicStatusKind {
+        case .ready:
+            liveStatusLabel.stringValue = L("live.status.ready")
+        case .connecting:
+            liveStatusLabel.stringValue = L("live.status.connecting")
+        case .readyActive(let name):
+            liveStatusLabel.stringValue = Lf("live.status.ready_active", name)
+        case .readyPort(let port):
+            liveStatusLabel.stringValue = Lf("live.status.ready_port", port)
+        case .cameraStopped:
+            liveStatusLabel.stringValue = L("live.status.camera_stopped")
+        case .cameraDenied:
+            liveStatusLabel.stringValue = L("live.status.camera_denied")
+        case .noRefWarning:
+            liveStatusLabel.stringValue = L("live.status.no_ref_warning")
+        }
+    }
+
+    private func makeSectionHeaderKey(_ key: String, symbol: String) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .controlAccentColor
-        let lbl = NSTextField(labelWithString: text)
+        let lbl = NSTextField(labelWithString: L(key))
         lbl.font = .systemFont(ofSize: 12.5, weight: .bold)
         lbl.textColor = .white
+        localizationUpdaters.append { lbl.stringValue = L(key) }
         let row = NSStackView(views: [icon, lbl, NSView()])
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1181,21 +1356,24 @@ public final class LiveCameraWorkspaceView: NSView {
         return row
     }
 
-    private func makeActionButton(_ title: String, symbol: String, action: Selector) -> NSButton {
-        let btn = NSButton(title: " \(title)", target: self, action: action)
+    private func makeActionButtonKey(_ key: String, symbol: String, action: Selector) -> NSButton {
+        let btn = NSButton(title: " \(L(key))", target: self, action: action)
         btn.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         btn.imagePosition = .imageLeading
         btn.bezelStyle = .rounded
         btn.controlSize = .regular
+        localizationUpdaters.append { btn.title = " \(L(key))" }
         return btn
     }
 
-    private func labeledRow(_ labelText: String, _ control: NSView) -> NSView {
-        let lbl = NSTextField(labelWithString: labelText)
+    private func labeledRowKey(_ key: String, _ control: NSView) -> NSView {
+        let lbl = NSTextField(labelWithString: L(key))
         lbl.font = .systemFont(ofSize: 11.5)
         lbl.textColor = .secondaryLabelColor
+        lbl.lineBreakMode = .byTruncatingTail
         lbl.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([lbl.widthAnchor.constraint(equalToConstant: 112)])
+        localizationUpdaters.append { lbl.stringValue = L(key) }
 
         let row = NSStackView(views: [lbl, control])
         row.orientation = .horizontal
@@ -1204,11 +1382,13 @@ public final class LiveCameraWorkspaceView: NSView {
         return row
     }
 
-    private func switchRow(_ labelText: String, _ toggle: NSSwitch) -> NSView {
+    private func switchRowKey(_ key: String, _ toggle: NSSwitch) -> NSView {
         toggle.controlSize = .small
-        let lbl = NSTextField(labelWithString: labelText)
+        let lbl = NSTextField(labelWithString: L(key))
         lbl.font = .systemFont(ofSize: 11.5)
         lbl.textColor = .white
+        lbl.lineBreakMode = .byTruncatingTail
+        localizationUpdaters.append { lbl.stringValue = L(key) }
         let row = NSStackView(views: [lbl, NSView(), toggle])
         row.orientation = .horizontal
         row.alignment = .centerY

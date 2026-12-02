@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import LiveSwapCore
 
-@Suite("LiveSwap Studio Çekirdek ve Canlı Arayüz Testleri")
+@Suite("LiveSwap Studio Çekirdek ve Canlı Arayüz Testleri", .serialized)
 struct LiveSwapCoreTests {
     private func makeSolidCGImage(width: Int, height: Int, r: CGFloat, g: CGFloat, b: CGFloat) throws -> CGImage {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -158,5 +158,48 @@ struct LiveSwapCoreTests {
         manager.stop()
         manager.stop()
         #expect(manager.isRunning == false)
+    }
+
+    @Test("6 dil sözlüğü eksik veya boş anahtar içermez")
+    func localizationTablesHaveFullKeyParity() throws {
+        let trTable = try #require(LocalizationStrings.tables[.tr])
+        let expectedKeys = Set(trTable.keys)
+        #expect(!expectedKeys.isEmpty)
+
+        for lang in AppLanguage.allCases {
+            let table = try #require(LocalizationStrings.tables[lang])
+            #expect(Set(table.keys) == expectedKeys)
+            for key in expectedKeys {
+                let value = try #require(table[key])
+                #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    @MainActor
+    @Test("Canlı dil değişimi yeniden başlatmadan pencere ve kontrolleri günceller")
+    func runtimeLanguageSwitchUpdatesLiveUI() async {
+        _ = NSApplication.shared
+        let previous = LocalizationManager.shared.currentLanguage
+        defer { LocalizationManager.shared.setLanguage(previous, persist: false) }
+
+        LocalizationManager.shared.setLanguage(.tr, persist: false)
+        let win = LiveSwapMainWindow(autoBootBackend: false)
+        win.contentView?.layoutSubtreeIfNeeded()
+
+        for lang in [AppLanguage.en, .de, .es, .fr, .it, .tr] {
+            LocalizationManager.shared.setLanguage(lang, persist: false)
+            await Task.yield()
+            win.contentView?.layoutSubtreeIfNeeded()
+
+            #expect(win.title == LocalizationManager.shared.text("liveswap.window.title", language: lang))
+            #expect(LivePerformancePreset.balanced.displayName == LocalizationManager.shared.text("model.preset.balanced", language: lang))
+            #expect(win.workspaceView.cameraButtonTitleForTesting == LocalizationManager.shared.text("live.btn.start_camera", language: lang))
+            #expect(win.workspaceView.leftPaneFrameForTesting.width == 280)
+            #expect(win.workspaceView.rightPaneFrameForTesting.width == 330)
+            #expect(win.workspaceView.centerPaneFrameForTesting.width >= 420)
+        }
+
+        win.close()
     }
 }

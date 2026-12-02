@@ -37,13 +37,13 @@ public enum CMIOVirtualCameraBridge {
             return CMIOExtensionStatus(
                 bundled: true,
                 hasDeveloperTeamID: true,
-                message: "Yerleşik CMIOExtension uzantısı imzalı ve etkinleştirilmeye hazır."
+                message: L("vcam.cmio.msg.signed")
             )
         }
         return CMIOExtensionStatus(
             bundled: bundled,
             hasDeveloperTeamID: hasTeam,
-            message: "Ücretsiz yerel imzalama aktif: Zoom/Meet/Discord için OBS Sanal Kamera Köprüsü kullanılıyor (Apple Developer ID eklendiğinde CMIOExtension doğrudan etkinleşir)."
+            message: L("vcam.cmio.msg.unsigned")
         )
     }
 }

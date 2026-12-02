@@ -8,10 +8,10 @@ public enum LivePerformancePreset: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .fast: return "Ultra Hızlı (30+ FPS)"
-        case .balanced: return "Dengeli Canlı (Önerilen)"
-        case .quality: return "Yüksek Kalite"
-        case .custom: return "Özel Ayarlar"
+        case .fast: return L("model.preset.fast")
+        case .balanced: return L("model.preset.balanced")
+        case .quality: return L("model.preset.quality")
+        case .custom: return L("model.preset.custom")
         }
     }
 }
@@ -23,9 +23,9 @@ public enum LiveViewMode: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .aiOnly: return "AI Çıkış"
-        case .split: return "Bölünmüş"
-        case .rawOnly: return "Ham Kamera"
+        case .aiOnly: return L("model.viewmode.ai")
+        case .split: return L("model.viewmode.split")
+        case .rawOnly: return L("model.viewmode.raw")
         }
     }
 }
@@ -38,10 +38,10 @@ public enum RecordingTrackMode: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .aiOnly: return "Yalnız AI Çıkış (.mp4)"
-        case .rawOnly: return "Yalnız Ham Kamera (.mp4)"
-        case .splitSideBySide: return "Yan Yana Önce/Sonra (.mp4)"
-        case .multiTrackAll: return "Üçlü Çok Kanallı (Ham + AI + Split)"
+        case .aiOnly: return L("model.track.ai_only")
+        case .rawOnly: return L("model.track.raw_only")
+        case .splitSideBySide: return L("model.track.split")
+        case .multiTrackAll: return L("model.track.multi_track")
         }
     }
 }
@@ -52,23 +52,35 @@ public enum LiveVideoCodec: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .h264: return "H.264 Donanım (VideoToolbox)"
-        case .hevc: return "HEVC / H.265 (VideoToolbox)"
+        case .h264: return L("model.codec.h264")
+        case .hevc: return L("model.codec.hevc")
         }
     }
 }
 
 public struct LiveResolutionOption: Equatable, Sendable {
     public let id: String
-    public let title: String
+    private let titleKey: String
     public let width: Int32
     public let height: Int32
     public let fps: Double
 
+    public var title: String {
+        L(titleKey)
+    }
+
+    public init(id: String, titleKey: String, width: Int32, height: Int32, fps: Double) {
+        self.id = id
+        self.titleKey = titleKey
+        self.width = width
+        self.height = height
+        self.fps = fps
+    }
+
     public static let presets: [LiveResolutionOption] = [
-        LiveResolutionOption(id: "720p30", title: "1280×720 • 30 FPS (Önerilen)", width: 1280, height: 720, fps: 30),
-        LiveResolutionOption(id: "1080p30", title: "1920×1080 • 30 FPS (Full HD)", width: 1920, height: 1080, fps: 30),
-        LiveResolutionOption(id: "540p30", title: "960×540 • 30 FPS (Ultra Hızlı)", width: 960, height: 540, fps: 30),
+        LiveResolutionOption(id: "720p30", titleKey: "model.res.720p30", width: 1280, height: 720, fps: 30),
+        LiveResolutionOption(id: "1080p30", titleKey: "model.res.1080p30", width: 1920, height: 1080, fps: 30),
+        LiveResolutionOption(id: "540p30", titleKey: "model.res.540p30", width: 960, height: 540, fps: 30),
     ]
 }
 

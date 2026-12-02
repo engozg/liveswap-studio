@@ -9,12 +9,12 @@ public struct OBSBridgeStatus: Equatable, Sendable {
 
     public var summaryText: String {
         if obsInstalled && obsVirtualCamExtensionPresent {
-            return "OBS ve Apple İmzalı Sanal Kamera Hazır"
+            return L("vcam.obs.ready")
         }
         if obsInstalled {
-            return "OBS Kurulu (Pencere veya MJPEG Akışı ile Bağlan)"
+            return L("vcam.obs.installed")
         }
-        return "OBS Bulunamadı (Temiz Çıkış Penceresi Kullanılabilir)"
+        return L("vcam.obs.missing")
     }
 }
 
@@ -42,27 +42,16 @@ public enum OBSVirtualCameraBridge {
         let status = detectStatus(streamURL: streamURL)
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "OBS Sanal Kamera Bağlantısı (Zoom / Meet / Discord)"
-        alert.informativeText = """
-        Yerel sanal kamera akış adresi panoya kopyalandı:
-        \(streamURL.absoluteString)
-
-        Durum: \(status.summaryText)
-
-        Bağlantı Adımları (2 yöntemden birini seçin):
-        1. Medya / Tarayıcı Kaynağı (En Temiz): OBS'de 'Tarayıcı (Browser)' veya 'Ortam Kaynağı (Media Source)' ekleyin ve panodaki URL'yi yapıştırın.
-        2. Pencere Yakalama: 'Temiz Çıkış Penceresi Aç' butonuna tıklayın ve OBS'de 'macOS Screen Capture -> Pencere Yakalama' ile 'LiveSwap Studio — Sanal Kamera Çıkışı' penceresini seçin.
-
-        Ardından OBS sağ alt köşedeki 'Sanal Kamerayı Başlat (Start Virtual Camera)' düğmesine basın; Zoom/Meet/Discord'da kamera olarak 'OBS Virtual Camera' seçin.
-        """
+        alert.messageText = L("vcam.obs.alert.title")
+        alert.informativeText = Lf("vcam.obs.alert.body", streamURL.absoluteString, status.summaryText)
         if status.obsInstalled {
-            alert.addButton(withTitle: "OBS Studio'yu Aç")
-            alert.addButton(withTitle: "Tamam")
+            alert.addButton(withTitle: L("vcam.obs.open_studio"))
+            alert.addButton(withTitle: L("common.ok"))
             if alert.runModal() == .alertFirstButtonReturn {
                 NSWorkspace.shared.open(URL(fileURLWithPath: obsAppPath))
             }
         } else {
-            alert.addButton(withTitle: "Tamam")
+            alert.addButton(withTitle: L("common.ok"))
             alert.runModal()
         }
     }

@@ -6,7 +6,8 @@ import Foundation
 @MainActor
 public final class VirtualCameraOutputWindow: NSWindow {
     private let videoLayer = CALayer()
-    private let hintLabel = NSTextField(labelWithString: "Kamera başlatıldığında temiz AI çıkışı burada görünür")
+    private let hintLabel = NSTextField(labelWithString: L("vcam.window.hint"))
+    private var languageObserver: NSObjectProtocol?
 
     public init() {
         let size = NSSize(width: 960, height: 540)
@@ -16,7 +17,7 @@ public final class VirtualCameraOutputWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
-        title = "LiveSwap Studio — Sanal Kamera Çıkışı"
+        title = L("vcam.window.title")
         appearance = NSAppearance(named: .darkAqua)
         backgroundColor = .black
         isReleasedWhenClosed = false
@@ -44,7 +45,24 @@ public final class VirtualCameraOutputWindow: NSWindow {
             hintLabel.centerYAnchor.constraint(equalTo: host.centerYAnchor)
         ])
 
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .appLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.title = L("vcam.window.title")
+                self?.hintLabel.stringValue = L("vcam.window.hint")
+            }
+        }
+
         center()
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
     }
 
     public func updateFrame(_ cgImage: CGImage) {

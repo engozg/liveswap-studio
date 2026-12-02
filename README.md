@@ -6,10 +6,11 @@
 
 **Apple Silicon macOS için %100 Yerel, Bulutsuz ve Ücretsiz Gerçek Zamanlı AI Sanal Kamera, Yüz Değiştirme & Restyle Stüdyosu**
 
-[![Platform](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-06B6D4?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/engozg/liveswap-studio/releases/tag/v1.0.0)
-[![App Size](https://img.shields.io/badge/Native%20App-49%20MB%20(Swift%2FAppKit)-10B981?style=for-the-badge)](#özellikler)
+[![Platform](https://img.shields.io/badge/macOS-14.0%2B%20Apple%20Silicon-06B6D4?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/engozg/liveswap-studio/releases/latest)
+[![App Size](https://img.shields.io/badge/Native%20App-49%20MB%20(Swift%2FAppKit)-10B981?style=for-the-badge)](#öne-çıkan-özellikler)
 [![Privacy](https://img.shields.io/badge/Bulut%20%2F%20Kredi-SIFIR%20(%25100%20Yerel)-7C3AED?style=for-the-badge)](#neden-liveswap-studio)
-[![Release](https://img.shields.io/badge/Release-v1.0.0%20(.dmg%20%2F%20.zip)-F43F5E?style=for-the-badge)](https://github.com/engozg/liveswap-studio/releases/tag/v1.0.0)
+[![Languages](https://img.shields.io/badge/Diller-6%20(TR%2FEN%2FDE%2FES%2FFR%2FIT)-0EA5E9?style=for-the-badge)](#çoklu-dil-desteği-6-dil)
+[![Release](https://img.shields.io/badge/Release-v1.1.0%20(.dmg%20%2F%20.zip)-F43F5E?style=for-the-badge)](https://github.com/engozg/liveswap-studio/releases/latest)
 
 [Arayüz Vitrini](#arayüz-vitrini) • [Akış Mimarisi](#uçtan-uca-canlı-akış-mimarisi) • [9 Yerel Stil](#yerel-stil-transferi-restyle) • [Sanal Kamera](#sanal-kamera-ve-çok-kanallı-kayıt) • [Kurulum](#derleme-ve-kurulum)
 
@@ -35,6 +36,15 @@
 | **Paket Boyutu & Arayüz** | Ağır Electron kabuğu (`~327 MB`) | **49 MB Native Swift / AppKit** |
 | **Swapper & Oklüzyon** | Tek kapalı bulut modeli | **8 yerel motor** + `BiSeNet`/`XSeg` + `Poisson` + `One-Euro` |
 | **Stil & Kayıt** | Ayrı bulut modu gerektirir | **9 yerel `Restyle` (~4 ms)** + **3-kanal VideoToolbox MP4** |
+| **Arayüz Dili** | Tek dil / yeniden başlatma | **6 Dil anlık geçiş (`TR • EN • DE • ES • FR • IT`)** |
+
+---
+
+## Çoklu Dil Desteği (6 Dil)
+
+Üst araç çubuğundaki `🌐` seçiciden veya macOS üst menü çubuğundaki **Dil / Language** menüsünden uygulamayı yeniden başlatmadan anlık geçiş yapabilirsiniz (sistem dili otomatik algılanır):
+
+🇹🇷 **Türkçe (`TR`)** • 🇬🇧 **English (`EN`)** • 🇩🇪 **Deutsch (`DE`)** • 🇪🇸 **Español (`ES`)** • 🇫🇷 **Français (`FR`)** • 🇮🇹 **Italiano (`IT`)**
 
 ---
 
@@ -113,7 +123,7 @@ Face-Swap açıkken veya kapalıyken bağımsız çalışır ve `0%–100%` canl
 ## Derleme ve Kurulum
 
 ### Hazır Kurulum (Önerilen)
-[v1.0.0 Releases](https://github.com/engozg/liveswap-studio/releases/tag/v1.0.0) sayfasından **`LiveSwap-Studio-v1.0.0-macOS-arm64.dmg`** (24.9 MB) veya **`.zip`** dosyasını indirin.
+[v1.1.0 Releases](https://github.com/engozg/liveswap-studio/releases/latest) sayfasından **`LiveSwap-Studio-v1.1.0-macOS-arm64.dmg`** veya **`.zip`** dosyasını indirin.
 
 ### Kaynaktan Derleme
 
@@ -128,5 +138,5 @@ cd LiveSwapStudio
 ```
 
 **Doğrulanan Test Kapsamı:**
-- Swift Çekirdek, İkili Kodek, Kamera & VideoToolbox Kayıt Testleri (`Tests/LiveSwapStudioTests/LiveSwapCoreTests.swift`): **6/6 geçti**
+- Swift Çekirdek, İkili Kodek, Kamera, VideoToolbox & 6-Dil Yerelleştirme Testleri (`Tests/LiveSwapStudioTests/LiveSwapCoreTests.swift`): **8/8 geçti**
 - Kod İmzalama: `codesign --verify --deep --strict` ve `plutil -lint` doğrulandı (`49 MB` uygulama paketi).

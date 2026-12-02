@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 public final class LiveSwapMainWindow: NSWindow {
     public let workspaceView: LiveCameraWorkspaceView
+    private var languageObserver: NSObjectProtocol?
 
     public init(autoBootBackend: Bool = true) {
         let initialSize = NSSize(width: 1320, height: 840)
@@ -15,7 +16,7 @@ public final class LiveSwapMainWindow: NSWindow {
             backing: .buffered,
             defer: false
         )
-        title = "LiveSwap Studio — %100 Yerel Canlı AI Kamera & Restyle"
+        title = L("liveswap.window.title")
         minSize = NSSize(width: 1140, height: 720)
         appearance = NSAppearance(named: .darkAqua)
         titlebarAppearsTransparent = true
@@ -36,7 +37,23 @@ public final class LiveSwapMainWindow: NSWindow {
             workspaceView.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -14),
         ])
 
+        languageObserver = NotificationCenter.default.addObserver(
+            forName: .appLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.title = L("liveswap.window.title")
+            }
+        }
+
         setContentSize(initialSize)
         center()
+    }
+
+    deinit {
+        if let languageObserver {
+            NotificationCenter.default.removeObserver(languageObserver)
+        }
     }
 }
